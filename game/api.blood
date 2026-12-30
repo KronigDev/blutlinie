@@ -1,0 +1,274 @@
+/// Die Schnittstelle zum Browser. Der Zustand liegt hinter einem Handle; JavaScript ruft Aktionen
+/// auf und lässt sich Momentaufnahmen in eigene Puffer schreiben. Keine Host-Importe.
+namespace td
+
+priv fn store(move g: Game) -> u64 {
+    match move std.hot.try_box_new(g) {
+        .Ok(h) => h
+        .Err(_) => 0
+    }
+}
+
+priv fn put(mut out: [f32], mut at: u64, v: f64) {
+    if at < out.len() { out[at] = v.to_f32() }
+    at += 1
+}
+
+@export("td_new")
+pub fn td_new(map: u32, diff: u32, seed: u32) -> u64 { store(new_game(map.to_u64(), diff.to_u64(), seed.to_u64())) }
+
+@export("td_free")
+pub fn td_free(h: u64) -> u32 { if std.hot.try_box_drop<Game>(h) { 1 } else { 0 } }
+
+@export("td_tick")
+pub fn td_tick(h: u64, steps: u32) {
+    let g: Game = std.hot.box_take<Game>(h)
+    for _ in 0..steps { tick(mut g) }
+    std.hot.box_put(h, move g)
+}
+
+@export("td_call_wave")
+pub fn td_call_wave(h: u64) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let ok: bool = call_wave(mut g)
+    std.hot.box_put(h, move g)
+    if ok { 1 } else { 0 }
+}
+
+@export("td_set_auto")
+pub fn td_set_auto(h: u64, on: u32) {
+    let g: Game = std.hot.box_take<Game>(h)
+    g.auto = on != 0
+    std.hot.box_put(h, move g)
+}
+
+@export("td_can_build")
+pub fn td_can_build(h: u64, kind: u32, cell: u32) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let code: u64 = can_build(g, kind.to_u64(), cell.to_u64())
+    std.hot.box_put(h, move g)
+    code.to_u32()
+}
+
+/// Aktionen: 0 bauen (arg = Turmart), 1 ausbauen (arg = Spezialisierung), 2 verkaufen, 3 Zielpriorität.
+@export("td_act")
+pub fn td_act(h: u64, action: u32, cell: u32, arg: u32) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let c: u64 = cell.to_u64()
+    let a: u64 = arg.to_u64()
+    let code: u64 = match action {
+        0 => build(mut g, a, c)
+        1 => upgrade(mut g, c, a)
+        2 => sell(mut g, c)
+        3 => set_priority(mut g, c, a)
+        _ => NOT_ALLOWED
+    }
+    std.hot.box_put(h, move g)
+    code.to_u32()
+}
+
+priv fn boss_share(g: Game) -> f64 {
+    let hp: f64 = 0.0
+    let max: f64 = 0.0
+    for e in g.enemies {
+        if e.kind == BOSS {
+            hp += e.hp
+            max += e.max_hp
+        }
+    }
+    if max > 0.0 { hp / max } else { 0.0 - 1.0 }
+}
+
+/// Kopfzeile: Geld, Leben, Welle, aktiv, Gegner übrig, Punkte, verloren, gewonnen, Abschüsse,
+/// Welle rufbar, Frühbonus, Automatik, Boss-Leben (0..1 oder -1), Startleben, Zeit bis Auto-Welle.
+@export("td_hud")
+pub fn td_hud(h: u64, mut out: [f32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let n: u64 = 0
+    put(mut out, mut n, g.cash.to_f64())
+    put(mut out, mut n, g.lives.to_f64())
+    put(mut out, mut n, g.wave.to_f64())
+    put(mut out, mut n, if g.active { 1.0 } else { 0.0 })
+    put(mut out, mut n, (g.enemies.len() + g.pending.len()).to_f64())
+    put(mut out, mut n, g.score.to_f64())
+    put(mut out, mut n, if g.over { 1.0 } else { 0.0 })
+    put(mut out, mut n, if g.won { 1.0 } else { 0.0 })
+    put(mut out, mut n, g.kills.to_f64())
+    put(mut out, mut n, if can_call_wave(g) { 1.0 } else { 0.0 })
+    put(mut out, mut n, early_bonus(g).to_f64())
+    put(mut out, mut n, if g.auto { 1.0 } else { 0.0 })
+    put(mut out, mut n, boss_share(g))
+    put(mut out, mut n, start_lives(g.diff).to_f64())
+    put(mut out, mut n, if g.auto && !g.active && g.wave > 0 { std.f64.max(0.0, 2.5 - g.rest_t) } else { 0.0 })
+    std.hot.box_put(h, move g)
+    n.to_u32()
+}
+
+/// Gegner, je 11 Werte: id, Art, x, y, Winkel, Leben 0..1, Schild 0..1, Tempo-Bremse, betäubt, brennt, spröde.
+@export("td_enemies")
+pub fn td_enemies(h: u64, mut out: [f32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let n: u64 = 0
+    for e in g.enemies {
+        if n + 11 > out.len() { break }
+        put(mut out, mut n, (e.id % 1_000_000).to_f64())
+        put(mut out, mut n, e.kind.to_f64())
+        put(mut out, mut n, e.x)
+        put(mut out, mut n, e.y)
+        put(mut out, mut n, e.ang)
+        put(mut out, mut n, e.hp / e.max_hp)
+        put(mut out, mut n, if e.max_shield > 0.0 { e.shield / e.max_shield } else { 0.0 })
+        put(mut out, mut n, e.slow)
+        put(mut out, mut n, if e.stun_t > 0.0 { 1.0 } else { 0.0 })
+        put(mut out, mut n, if e.burn_t > 0.0 { 1.0 } else { 0.0 })
+        put(mut out, mut n, if e.brittle_t > 0.0 { 1.0 } else { 0.0 })
+    }
+    std.hot.box_put(h, move g)
+    (n / 11).to_u32()
+}
+
+/// Türme, je 12 Werte: Zelle, Art, Stufe, Spezialisierung, Winkel, Nachladen 0..1, betäubt,
+/// Aufladung, Priorität, Abschüsse, Schaden, Verkaufswert.
+@export("td_towers")
+pub fn td_towers(h: u64, mut out: [f32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let n: u64 = 0
+    for t in g.towers {
+        if n + 12 > out.len() { break }
+        let rate: f64 = tower_stats(t.kind, t.level, t.spec).rate
+        put(mut out, mut n, t.cell.to_f64())
+        put(mut out, mut n, t.kind.to_f64())
+        put(mut out, mut n, t.level.to_f64())
+        put(mut out, mut n, t.spec.to_f64())
+        put(mut out, mut n, t.ang)
+        put(mut out, mut n, std.f64.clamp(t.cd * rate, 0.0, 1.0))
+        put(mut out, mut n, if t.stun_t > 0.0 { 1.0 } else { 0.0 })
+        put(mut out, mut n, t.heat)
+        put(mut out, mut n, t.prio.to_f64())
+        put(mut out, mut n, t.kills.to_f64())
+        put(mut out, mut n, t.dealt)
+        put(mut out, mut n, sell_value(t).to_f64())
+    }
+    std.hot.box_put(h, move g)
+    (n / 12).to_u32()
+}
+
+/// Projektile, je 5 Werte: Art, x, y, Winkel, Spezialisierung.
+@export("td_shots")
+pub fn td_shots(h: u64, mut out: [f32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let n: u64 = 0
+    for s in g.shots {
+        if n + 5 > out.len() { break }
+        put(mut out, mut n, s.kind.to_f64())
+        put(mut out, mut n, s.x)
+        put(mut out, mut n, s.y)
+        put(mut out, mut n, std.f64.atan2(s.ty - s.y, s.tx - s.x))
+        put(mut out, mut n, s.spec.to_f64())
+    }
+    std.hot.box_put(h, move g)
+    (n / 5).to_u32()
+}
+
+/// Laserstrahlen, je 6 Werte: x1, y1, x2, y2, Aufladung, Spezialisierung.
+@export("td_beams")
+pub fn td_beams(h: u64, mut out: [f32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let n: u64 = 0
+    for b in g.beams {
+        if n + 6 > out.len() { break }
+        put(mut out, mut n, b.x1)
+        put(mut out, mut n, b.y1)
+        put(mut out, mut n, b.x2)
+        put(mut out, mut n, b.y2)
+        put(mut out, mut n, b.heat)
+        put(mut out, mut n, b.spec.to_f64())
+    }
+    std.hot.box_put(h, move g)
+    (n / 6).to_u32()
+}
+
+/// Holt die Ereignisse seit dem letzten Aufruf ab, je 6 Werte.
+@export("td_events")
+pub fn td_events(h: u64, mut out: [f32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let n: u64 = 0
+    for v in g.events { put(mut out, mut n, v.to_f64()) }
+    g.events.clear()
+    std.hot.box_put(h, move g)
+    (std.num.min(n, out.len()) / EV_STRIDE).to_u32()
+}
+
+/// Kartenkacheln als Zeichen; gibt die Zahl der Zellen zurück.
+@export("td_map")
+pub fn td_map(map: u32, mut out: [u8]) -> u32 {
+    for c in 0..CELLS { if c < out.len() { out[c] = tile(map.to_u64(), c) } }
+    CELLS.to_u32()
+}
+
+/// Der aktuelle Bodenweg ab Eingang `lane` als Zellenliste.
+@export("td_path")
+pub fn td_path(h: u64, lane: u32, mut out: [u32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let n: u64 = 0
+    if lane.to_u64() < g.spawns.len() {
+        let cell: u64 = g.spawns[lane.to_u64()]
+        while n < out.len() {
+            out[n] = cell.to_u32()
+            n += 1
+            let next: u64 = next_cell(g.open, g.dist, cell)
+            if cell == g.exit || next == cell { break }
+            cell = next
+        }
+    }
+    std.hot.box_put(h, move g)
+    n.to_u32()
+}
+
+/// Turmwerte für Laden und Ausbauvorschau: Schaden, Rate, Reichweite, Splash, Bremse, Kette,
+/// Brand, Strahlen, Aufladung, Krit, trifft Luft, Preis dieser Stufe.
+@export("td_stats")
+pub fn td_stats(kind: u32, level: u32, spec: u32, mut out: [f32]) -> u32 {
+    let s: TowerStats = tower_stats(kind.to_u64(), level.to_u64(), spec.to_u64())
+    let n: u64 = 0
+    put(mut out, mut n, s.dmg)
+    put(mut out, mut n, s.rate)
+    put(mut out, mut n, s.range)
+    put(mut out, mut n, s.splash)
+    put(mut out, mut n, s.slow)
+    put(mut out, mut n, s.chain.to_f64())
+    put(mut out, mut n, s.burn)
+    put(mut out, mut n, s.beams.to_f64())
+    put(mut out, mut n, s.ramp)
+    put(mut out, mut n, s.crit)
+    put(mut out, mut n, if s.hits_air { 1.0 } else { 0.0 })
+    put(mut out, mut n, tower_cost(kind.to_u64(), if spec != 0 { 4 } else { level.to_u64() }).to_f64())
+    n.to_u32()
+}
+
+/// Gegnerzahl je Art in Welle `wave`.
+@export("td_preview")
+pub fn td_preview(wave: u32, mut out: [u32]) -> u32 {
+    if wave == 0 || out.len() < ENEMY_KINDS { return 0 }
+    for i in 0..ENEMY_KINDS { out[i] = 0 }
+    for q in wave_groups(wave.to_u64()) { out[q.kind] += q.count.to_u32() }
+    ENEMY_KINDS.to_u32()
+}
+
+@export("td_save")
+pub fn td_save(h: u64, mut out: [i32]) -> u32 {
+    let g: Game = std.hot.box_take<Game>(h)
+    let data: Vec<i32> = save(g)
+    std.hot.box_put(h, move g)
+    if data.len() > out.len() { return 0 }
+    for i in 0..data.len() { out[i] = data[i] }
+    data.len().to_u32()
+}
+
+@export("td_load")
+pub fn td_load(data: [i32]) -> u64 {
+    match move restore(data) {
+        .Some(g) => store(g)
+        .None => 0
+    }
+}

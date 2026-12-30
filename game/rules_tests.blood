@@ -1,0 +1,185 @@
+namespace td
+
+priv fn cell_at(x: u64, y: u64) -> u64 { y * W + x }
+
+priv fn run(mut g: Game, steps: u64) { for _ in 0..steps { tick(mut g) } }
+
+test "every map has exits reachable from every entrance" {
+    for map in 0..MAPS {
+        let g = new_game(map, 1, 1)
+        assert g.spawns.len() > 0
+        for s in g.spawns {
+            assert g.dist[s] < FAR
+            assert g.dist[s] > 200
+        }
+    }
+}
+
+test "building costs money and fills the site" {
+    let g = new_game(0, 1, 1)
+    let cell: u64 = cell_at(4, 3)
+    assert build(mut g, BLASTER, cell) == OK
+    assert g.cash == start_cash(0, 1) - tower_cost(BLASTER, 1)
+    assert build(mut g, BLASTER, cell) == OCCUPIED
+    assert build(mut g, BLASTER, cell_at(4, 2)) == NOT_BUILDABLE
+    assert build(mut g, BLASTER, 5000) == NOT_BUILDABLE
+    g.cash = 0
+    assert build(mut g, BLASTER, cell_at(5, 3)) == NO_CASH
+}
+
+test "a wall across the open field is refused" {
+    let g = new_game(2, 1, 1)
+    g.cash = 100000
+    let refused: u64 = 0
+    for y in 1..13 {
+        let code = build(mut g, BLASTER, cell_at(10, y))
+        if code == BLOCKS_PATH { refused += 1 }
+    }
+    assert refused == 1
+    assert g.dist[g.spawns[0]] < FAR
+}
+
+test "selling reopens the path and returns 70 percent" {
+    let g = new_game(2, 1, 1)
+    let before: u64 = g.dist[g.spawns[0]]
+    let cash: u64 = g.cash
+    let cell: u64 = cell_at(5, 6)
+    assert build(mut g, CANNON, cell) == OK
+    assert !g.open[cell]
+    assert sell(mut g, cell) == OK
+    assert g.open[cell]
+    assert g.dist[g.spawns[0]] == before
+    assert g.cash == cash - 110 + 77
+    assert sell(mut g, cell) == NO_TOWER
+}
+
+test "upgrades go through three levels and one specialization" {
+    let g = new_game(0, 1, 1)
+    g.cash = 100000
+    let cell: u64 = cell_at(4, 3)
+    assert build(mut g, TESLA, cell) == OK
+    assert upgrade(mut g, cell, 1) == NOT_ALLOWED
+    assert upgrade(mut g, cell, 0) == OK
+    assert upgrade(mut g, cell, 0) == OK
+    assert upgrade(mut g, cell, 0) == NOT_ALLOWED
+    assert upgrade(mut g, cell, 3) == NOT_ALLOWED
+    assert upgrade(mut g, cell, 2) == OK
+    assert upgrade(mut g, cell, 1) == NOT_ALLOWED
+    assert g.towers[0].spec == 2
+}
+
+test "undefended enemies leak and end the game" {
+    let g = new_game(0, 2, 1)
+    assert call_wave(mut g)
+    assert !call_wave(mut g)
+    run(mut g, 60 * 90)
+    assert g.lives == 2
+    assert !g.active
+    assert call_wave(mut g)
+    run(mut g, 60 * 90)
+    assert g.over
+    assert !call_wave(mut g)
+    assert build(mut g, BLASTER, cell_at(4, 3)) == NOT_ALLOWED
+}
+
+test "towers kill, earn money and get credit" {
+    let g = new_game(0, 1, 1)
+    g.cash = 1000
+    assert build(mut g, BLASTER, cell_at(4, 3)) == OK
+    assert build(mut g, BLASTER, cell_at(5, 3)) == OK
+    assert build(mut g, BLASTER, cell_at(6, 3)) == OK
+    let cash: u64 = g.cash
+    assert call_wave(mut g)
+    run(mut g, 60 * 60)
+    assert g.lives == start_lives(1)
+    assert g.kills == 8
+    assert g.cash == cash + 8 * 5 + clear_bonus(1)
+    let credited: u64 = 0
+    for t in g.towers { credited += t.kills }
+    assert credited == 8
+}
+
+test "cannon cannot hit drones, blaster can" {
+    let g = new_game(0, 1, 1)
+    spawn_enemy(mut g, DRONE, g.spawns[0], 4.5, 2.5, 1)
+    let cannon = Tower { id: 90, cell: cell_at(4, 3), kind: CANNON, level: 1, spec: 0, spent: 0 }
+    let blaster = Tower { id: 91, cell: cell_at(4, 3), kind: BLASTER, level: 1, spec: 0, spent: 0 }
+    assert find_target(g, cannon, tower_stats(CANNON, 1, 0), []).is_none()
+    assert find_target(g, blaster, tower_stats(BLASTER, 1, 0), []).is_some()
+}
+
+test "armor weakens kinetic hits more than energy, shields absorb first" {
+    let g = new_game(0, 1, 1)
+    spawn_enemy(mut g, BRUTE, g.spawns[0], 4.5, 2.5, 1)
+    let full: f64 = g.enemies[0].hp
+    hurt(mut g, 0, 20.0, .Kinetic, 1.0, 0)
+    let kinetic: f64 = full - g.enemies[0].hp
+    hurt(mut g, 0, 20.0, .Energy, 1.0, 0)
+    let energy: f64 = full - kinetic - g.enemies[0].hp
+    assert kinetic < energy
+    spawn_enemy(mut g, WARDEN, g.spawns[0], 4.5, 2.5, 1)
+    let hp: f64 = g.enemies[1].hp
+    hurt(mut g, 1, 30.0, .Energy, 1.0, 0)
+    assert g.enemies[1].hp == hp
+    assert g.enemies[1].shield < g.enemies[1].max_shield
+}
+
+test "save and restore give the same game" {
+    let g = new_game(2, 0, 9)
+    g.cash = 5000
+    assert build(mut g, LASER, cell_at(8, 6)) == OK
+    assert build(mut g, FROST, cell_at(8, 7)) == OK
+    assert upgrade(mut g, cell_at(8, 6), 0) == OK
+    assert set_priority(mut g, cell_at(8, 7), CLOSEST) == OK
+    g.wave = 12
+    let data = save(g)
+    let .Some(back) = restore(data) else { assert false; return }
+    assert save(back)[3] == 12
+    assert back.cash == g.cash
+    assert back.towers.len() == 2
+    assert back.towers[0].level == 2
+    assert back.towers[1].prio == CLOSEST
+    assert back.dist[back.spawns[0]] == g.dist[g.spawns[0]]
+    data[HEAD_TOWER_KIND] = 9
+    assert restore(data).is_none()
+    assert restore([1, 2, 3]).is_none()
+}
+
+priv const HEAD_TOWER_KIND: u64 = 14
+
+test "no save during a wave" {
+    let g = new_game(0, 1, 1)
+    assert save(g).len() > 0
+    assert call_wave(mut g)
+    assert save(g).is_empty()
+}
+
+test "same seed and inputs replay identically" {
+    let a = new_game(1, 1, 5)
+    let b = new_game(1, 1, 5)
+    assert build(mut a, TESLA, cell_at(9, 3)) == OK
+    assert build(mut b, TESLA, cell_at(9, 3)) == OK
+    assert call_wave(mut a)
+    assert call_wave(mut b)
+    run(mut a, 1500)
+    run(mut b, 1500)
+    assert a.cash == b.cash
+    assert a.lives == b.lives
+    assert a.enemies.len() == b.enemies.len()
+    for i in 0..a.enemies.len() { assert a.enemies[i].x == b.enemies[i].x }
+}
+
+test "wave thirty wins once, bosses come every ten waves" {
+    let bosses: u64 = 0
+    for w in 1..31 {
+        for q in wave_groups(w) { if q.kind == BOSS { bosses += 1 } }
+    }
+    assert bosses == 3
+    let g = new_game(0, 1, 1)
+    g.wave = 29
+    assert call_wave(mut g)
+    g.pending.clear()
+    tick(mut g)
+    assert g.won
+    assert !g.over
+}

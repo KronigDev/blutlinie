@@ -1,0 +1,74 @@
+/// Wellenablauf und der feste Simulationsschritt.
+namespace td
+
+pub const DT: f64 = 0.016666666666666666
+
+pub fn can_call_wave(g: Game) -> bool { !g.over && g.pending.is_empty() }
+
+/// Prämie, wenn die nächste Welle gerufen wird, während noch Gegner leben.
+pub fn early_bonus(g: Game) -> u64 { if g.active { 10 + g.wave * 2 } else { 0 } }
+
+pub fn clear_bonus(wave: u64) -> u64 { 22 + wave * 4 }
+
+pub fn call_wave(mut g: Game) -> bool {
+    if !can_call_wave(g) { return false }
+    let bonus: u64 = early_bonus(g)
+    g.cash += bonus
+    g.score += bonus * 5
+    g.wave += 1
+    g.active = true
+    g.open_waves += 1
+    let lane: u64 = 0
+    for q in wave_groups(g.wave) {
+        for n in 0..q.count {
+            let at: f64 = g.time + q.delay + q.gap * n.to_f64()
+            g.pending.push(Pending { at, kind: q.kind, spawn: lane % g.spawns.len(), wave: g.wave })
+            lane += 1
+        }
+    }
+    emit(mut g, EV_WAVE, 0.0, 0.0, g.wave.to_f64(), bonus.to_f64(), if g.wave % 10 == 0 { 1.0 } else { 0.0 })
+    true
+}
+
+priv fn release_spawns(mut g: Game) {
+    let now: f64 = g.time
+    for k in 0..g.pending.len() {
+        let p: Pending = g.pending[k]
+        if p.at <= now {
+            let cell: u64 = g.spawns[p.spawn]
+            spawn_enemy(mut g, p.kind, cell, center_x(cell) - 1.2, center_y(cell), p.wave)
+        }
+    }
+    g.pending.retain { p => p.at > now }
+}
+
+priv fn finish_wave(mut g: Game) {
+    let bonus: u64 = 0
+    for n in 0..g.open_waves { bonus += clear_bonus(g.wave - n) }
+    g.cash += bonus
+    g.score += g.wave * 50 * g.open_waves
+    g.active = false
+    g.open_waves = 0
+    g.rest_t = 0.0
+    emit(mut g, EV_CLEAR, 0.0, 0.0, g.wave.to_f64(), bonus.to_f64(), 0.0)
+    if g.wave >= FINAL_WAVE && !g.won {
+        g.won = true
+        g.score += g.lives * 250
+        emit(mut g, EV_WIN, 0.0, 0.0, g.wave.to_f64(), 0.0, 0.0)
+    }
+}
+
+pub fn tick(mut g: Game) {
+    if g.over { return }
+    g.time += DT
+    if !g.active {
+        g.rest_t += DT
+        if g.auto && g.wave > 0 && g.rest_t > 2.5 { let _ = call_wave(mut g) }
+    }
+    release_spawns(mut g)
+    step_enemies(mut g, DT)
+    step_towers(mut g, DT)
+    step_shots(mut g, DT)
+    g.enemies.retain { e => e.alive }
+    if g.active && !g.over && g.pending.is_empty() && g.enemies.is_empty() { finish_wave(mut g) }
+}

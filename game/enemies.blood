@@ -1,0 +1,188 @@
+/// Gegner: Erscheinen, Laufen, Fähigkeiten, Schaden nehmen.
+namespace td
+
+pub fn spawn_enemy(mut g: Game, kind: u64, cell: u64, x: f64, y: f64, wave: u64) {
+    let s: EnemyStats = enemy_stats(kind)
+    let k: f64 = hp_scale(wave, g.diff, g.map)
+    let id: u64 = take_id(mut g)
+    let wide: f64 = if kind == BOSS { 0.0 } else if kind == SWARM { 0.56 } else { 0.34 }
+    let ox: f64 = (random(mut g) - 0.5) * wide
+    let oy: f64 = (random(mut g) - 0.5) * wide
+    g.enemies.push(Enemy {
+        id, kind, ox, oy
+        x: x + ox
+        y: y + oy
+        cell: if kind == DRONE { g.exit } else { cell }
+        hp: s.hp * k
+        max_hp: s.hp * k
+        shield: s.shield * k
+        max_shield: s.shield * k
+        armor: s.armor * (1.0 + wave.to_f64() * 0.03)
+        speed: s.speed * (0.96 + random(mut g) * 0.08)
+        bounty: bounty_at(kind, wave)
+        ability_t: if kind == BOSS { 5.0 } else { 1.2 }
+    })
+}
+
+/// Restweg in Kacheln: je kleiner, desto weiter vorn.
+pub fn remaining(g: Game, e: Enemy) -> f64 {
+    let gap: f64 = std.f64.hypot(center_x(e.cell) - e.x, center_y(e.cell) - e.y)
+    if e.kind == DRONE { gap } else { g.dist[e.cell].to_f64() / 10.0 + gap }
+}
+
+@derive(Copy, Eq)
+pub enum Harm { Kinetic, Energy, Pure }
+
+/// Schadet Gegner `i` und bucht Schaden und Abschuss beim Turm `tower` (id, 0 = keiner).
+pub fn hurt(mut g: Game, i: u64, amount: f64, harm: Harm, shield_mult: f64, tower: u64) {
+    let e: Enemy = g.enemies[i]
+    if !e.alive { return }
+    let dmg: f64 = amount
+    if e.brittle_t > 0.0 { dmg *= 1.3 }
+    // Panzerung zieht pro Treffer ab; Energie durchdringt zwei Drittel davon.
+    let armor: f64 = match harm {
+        .Kinetic => e.armor
+        .Energy => e.armor / 3.0
+        .Pure => 0.0
+    }
+    dmg = std.f64.max(dmg - armor, dmg * 0.2)
+    let dealt: f64 = 0.0
+    if e.shield > 0.0 {
+        let hit: f64 = std.f64.min(dmg * shield_mult, e.shield)
+        e.shield -= hit
+        dealt += hit
+        dmg -= hit / shield_mult
+    }
+    let taken: f64 = std.f64.min(dmg, e.hp)
+    e.hp -= taken
+    dealt += taken
+    e.calm_t = 0.0
+    let died: bool = e.hp <= 0.001
+    if died { e.alive = false }
+    g.enemies[i] = e
+    if died {
+        g.cash += e.bounty
+        g.kills += 1
+        g.score += e.bounty * 10
+        emit(mut g, EV_DEATH, e.x, e.y, e.kind.to_f64(), e.bounty.to_f64(), 0.0)
+    }
+    for t in mut g.towers {
+        if t.id == tower {
+            t.dealt += dealt
+            if died { t.kills += 1 }
+        }
+    }
+}
+
+priv fn leak(mut g: Game, i: u64) {
+    let e: Enemy = g.enemies[i]
+    e.alive = false
+    g.enemies[i] = e
+    let cost: u64 = if e.kind == BOSS { 5 } else { 1 }
+    g.lives = if g.lives > cost { g.lives - cost } else { 0 }
+    emit(mut g, EV_LEAK, center_x(g.exit), center_y(g.exit), cost.to_f64(), 0.0, 0.0)
+    if g.lives == 0 && !g.over {
+        g.over = true
+        emit(mut g, EV_OVER, 0.0, 0.0, g.wave.to_f64(), 0.0, 0.0)
+    }
+}
+
+/// Läuft `step` Kacheln weiter; wahr, wenn der Gegner den Ausgang erreicht.
+priv fn walk(g: Game, mut e: Enemy, step_in: f64) -> bool {
+    let step: f64 = step_in
+    loop {
+        let dx: f64 = center_x(e.cell) + e.ox - e.x
+        let dy: f64 = center_y(e.cell) + e.oy - e.y
+        let gap: f64 = std.f64.hypot(dx, dy)
+        if gap > 0.01 { e.ang = std.f64.atan2(dy, dx) }
+        if gap > step {
+            e.x += dx / gap * step
+            e.y += dy / gap * step
+            return false
+        }
+        step -= gap
+        e.x += dx
+        e.y += dy
+        if e.cell == g.exit { return true }
+        let next: u64 = next_cell(g.open, g.dist, e.cell)
+        if next == e.cell { return false }
+        e.cell = next
+    }
+}
+
+priv fn heal_around(mut g: Game, healer: Enemy) {
+    let healed: bool = false
+    for e in mut g.enemies {
+        if e.alive && e.id != healer.id && e.hp < e.max_hp
+            && std.f64.hypot(e.x - healer.x, e.y - healer.y) < 1.8 {
+            let share: f64 = if e.kind == BOSS { 0.01 } else { 0.07 }
+            e.hp = std.f64.min(e.max_hp, e.hp + e.max_hp * share)
+            healed = true
+        }
+    }
+    if healed { emit(mut g, EV_HEAL, healer.x, healer.y, 1.8, 0.0, 0.0) }
+}
+
+priv fn boss_pulse(mut g: Game, boss: Enemy) {
+    for t in mut g.towers {
+        if std.f64.hypot(center_x(t.cell) - boss.x, center_y(t.cell) - boss.y) < 2.4 {
+            t.stun_t = 2.0
+            t.heat = 0.0
+        }
+    }
+    emit(mut g, EV_EMP, boss.x, boss.y, 2.4, 0.0, 0.0)
+}
+
+pub fn step_enemies(mut g: Game, dt: f64) {
+    // Neue Gegner aus Boss-Rufen kommen hinten dran und laufen ab dem nächsten Schritt.
+    let count: u64 = g.enemies.len()
+    for i in 0..count {
+        let e: Enemy = g.enemies[i]
+        if !e.alive { continue }
+        if e.burn_t > 0.0 {
+            e.burn_t -= dt
+            hurt(mut g, i, e.burn * dt, .Pure, 1.0, 0)
+            let after: Enemy = g.enemies[i]
+            if !after.alive { continue }
+            e.hp = after.hp
+            e.shield = after.shield
+        }
+        e.calm_t += dt
+        if e.max_shield > 0.0 && e.calm_t > 3.0 {
+            e.shield = std.f64.min(e.max_shield, e.shield + e.max_shield * 0.12 * dt)
+        }
+        if e.brittle_t > 0.0 { e.brittle_t -= dt }
+        if e.slow_t > 0.0 {
+            e.slow_t -= dt
+            if e.slow_t <= 0.0 { e.slow = 0.0 }
+        }
+        let pace: f64 = e.speed * (1.0 - e.slow)
+        if e.stun_t > 0.0 {
+            e.stun_t -= dt
+            pace = 0.0
+        }
+        let through: bool = walk(g, mut e, pace * dt)
+        let act: bool = false
+        if e.kind == HEALER || e.kind == BOSS {
+            e.ability_t -= dt
+            if e.ability_t <= 0.0 {
+                act = true
+                e.ability_t = if e.kind == BOSS { 7.0 } else { 1.2 }
+            }
+        }
+        // Der Boss ruft bei zwei Dritteln und einem Drittel seiner Leben Verstärkung.
+        let call: bool = e.kind == BOSS && e.phase < 2
+            && e.hp < e.max_hp * (2.0 - e.phase.to_f64()) / 3.0
+        if call { e.phase += 1 }
+        g.enemies[i] = e
+        if through {
+            leak(mut g, i)
+            continue
+        }
+        if act && e.kind == HEALER { heal_around(mut g, e) }
+        if act && e.kind == BOSS { boss_pulse(mut g, e) }
+        if call {
+            for _ in 0..6 { spawn_enemy(mut g, SWARM, e.cell, e.x, e.y, g.wave) }
+        }
+    }
+}

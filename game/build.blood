@@ -1,0 +1,112 @@
+/// Bauen, Ausbauen, Verkaufen.
+namespace td
+
+pub const OK: u64 = 0
+pub const NO_CASH: u64 = 1
+pub const NOT_BUILDABLE: u64 = 2
+pub const OCCUPIED: u64 = 3
+pub const BLOCKS_PATH: u64 = 4
+pub const ENEMY_THERE: u64 = 5
+pub const NO_TOWER: u64 = 6
+pub const NOT_ALLOWED: u64 = 7
+
+priv fn enemy_cell(e: Enemy) -> u64 {
+    let x: u64 = std.f64.clamp(e.x, 0.0, 23.0).to_u64()
+    let y: u64 = std.f64.clamp(e.y, 0.0, 13.0).to_u64()
+    y * W + x
+}
+
+/// Prüft den Bauplatz ohne Rücksicht aufs Geld.
+pub fn check_site(g: Game, cell: u64) -> u64 {
+    if cell >= CELLS || !tile_buildable(tile(g.map, cell)) { return NOT_BUILDABLE }
+    if g.occupied[cell] { return OCCUPIED }
+    if !g.open[cell] { return OK }
+    // Offenes Feld: der Turm darf weder auf einem Gegner stehen noch einen Weg versperren.
+    for e in g.enemies {
+        if e.kind != DRONE && (e.cell == cell || enemy_cell(e) == cell) { return ENEMY_THERE }
+    }
+    let open: Vec<bool> = g.open.clone()
+    open[cell] = false
+    let dist: Vec<u64> = flow_field(open, g.exit)
+    for s in g.spawns { if dist[s] >= FAR { return BLOCKS_PATH } }
+    for e in g.enemies {
+        if e.kind != DRONE && dist[e.cell] >= FAR { return BLOCKS_PATH }
+    }
+    OK
+}
+
+pub fn can_build(g: Game, kind: u64, cell: u64) -> u64 {
+    if g.over || kind >= TOWER_KINDS { return NOT_ALLOWED }
+    let site: u64 = check_site(g, cell)
+    if site != OK { return site }
+    if g.cash < tower_cost(kind, 1) { NO_CASH } else { OK }
+}
+
+pub fn place(mut g: Game, kind: u64, cell: u64, level: u64, spec: u64, spent: u64) {
+    let id: u64 = take_id(mut g)
+    g.towers.push(Tower { id, cell, kind, level, spec, spent })
+    g.occupied[cell] = true
+    if g.open[cell] {
+        g.open[cell] = false
+        g.dist = flow_field(g.open, g.exit)
+    }
+}
+
+pub fn build(mut g: Game, kind: u64, cell: u64) -> u64 {
+    let code: u64 = can_build(g, kind, cell)
+    if code != OK { return code }
+    let cost: u64 = tower_cost(kind, 1)
+    g.cash -= cost
+    place(mut g, kind, cell, 1, 0, cost)
+    emit(mut g, EV_BUILD, center_x(cell), center_y(cell), kind.to_f64(), 0.0, 0.0)
+    OK
+}
+
+pub fn tower_index(g: Game, cell: u64) -> Option<u64> {
+    for i in 0..g.towers.len() {
+        if g.towers[i].cell == cell { return .Some(i) }
+    }
+    .None
+}
+
+/// Baut aus. Auf Stufe 3 muss `spec` 1 oder 2 sein, davor 0.
+pub fn upgrade(mut g: Game, cell: u64, spec: u64) -> u64 {
+    if g.over { return NOT_ALLOWED }
+    let .Some(i) = tower_index(g, cell) else { return NO_TOWER }
+    let t: Tower = g.towers[i]
+    if t.spec != 0 || spec > 2 { return NOT_ALLOWED }
+    let last: bool = t.level == MAX_LEVEL
+    if last != (spec != 0) { return NOT_ALLOWED }
+    let cost: u64 = tower_cost(t.kind, t.level + 1)
+    if g.cash < cost { return NO_CASH }
+    g.cash -= cost
+    t.spent += cost
+    if last { t.spec = spec } else { t.level += 1 }
+    g.towers[i] = t
+    emit(mut g, EV_UPGRADE, center_x(cell), center_y(cell), t.kind.to_f64(), spec.to_f64(), 0.0)
+    OK
+}
+
+pub fn sell_value(t: Tower) -> u64 { t.spent * 7 / 10 }
+
+pub fn sell(mut g: Game, cell: u64) -> u64 {
+    if g.over { return NOT_ALLOWED }
+    let .Some(i) = tower_index(g, cell) else { return NO_TOWER }
+    let value: u64 = sell_value(g.towers[i])
+    let _ = g.towers.try_remove(i)
+    g.cash += value
+    g.occupied[cell] = false
+    if tile_walkable(tile(g.map, cell)) {
+        g.open[cell] = true
+        g.dist = flow_field(g.open, g.exit)
+    }
+    emit(mut g, EV_SELL, center_x(cell), center_y(cell), value.to_f64(), 0.0, 0.0)
+    OK
+}
+
+pub fn set_priority(mut g: Game, cell: u64, prio: u64) -> u64 {
+    let .Some(i) = tower_index(g, cell) else { return NO_TOWER }
+    if prio > 4 { return NOT_ALLOWED }
+    g.towers[i].prio = prio
+    OK
+}

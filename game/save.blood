@@ -1,0 +1,69 @@
+/// Spielstand als Zahlenliste. Gespeichert wird nur zwischen den Wellen.
+namespace td
+
+priv const SAVE_VERSION: i32 = 1
+priv const HEAD: u64 = 13
+priv const PER_TOWER: u64 = 8
+
+priv fn int(n: u64) -> i32 { std.num.min(n, 2_000_000_000).to_i32() }
+priv fn nat(n: i32) -> u64 { if n > 0 { n.to_u64() } else { 0 } }
+
+pub fn save(g: Game) -> Vec<i32> {
+    let out: Vec<i32> = []
+    if g.active || g.over { return out }
+    out.push(SAVE_VERSION)
+    out.push(int(g.map))
+    out.push(int(g.diff))
+    out.push(int(g.wave))
+    out.push(int(g.cash))
+    out.push(int(g.lives))
+    out.push(int(g.score))
+    out.push(int(g.kills))
+    out.push(if g.won { 1 } else { 0 })
+    out.push(if g.auto { 1 } else { 0 })
+    out.push(int(g.rng & 0x3FFF_FFFF))
+    out.push(int(g.next_id))
+    out.push(int(g.towers.len()))
+    for t in g.towers {
+        out.push(int(t.cell))
+        out.push(int(t.kind))
+        out.push(int(t.level))
+        out.push(int(t.spec))
+        out.push(int(t.prio))
+        out.push(int(t.spent))
+        out.push(int(t.kills))
+        out.push(int(t.dealt.to_u64()))
+    }
+    out
+}
+
+/// Stellt ein Spiel her, oder `.None`, wenn die Daten nicht zu einem gültigen Spiel passen.
+pub fn restore(d: [i32]) -> Option<Game> {
+    if d.len() < HEAD || d[0] != SAVE_VERSION { return .None }
+    let count: u64 = nat(d[12])
+    if count > CELLS || d.len() != HEAD + count * PER_TOWER { return .None }
+    if nat(d[1]) >= MAPS || nat(d[2]) > 2 || nat(d[5]) == 0 { return .None }
+    let g: Game = new_game(nat(d[1]), nat(d[2]), nat(d[10]) + 1)
+    g.wave = nat(d[3])
+    g.cash = nat(d[4])
+    g.lives = nat(d[5])
+    g.score = nat(d[6])
+    g.kills = nat(d[7])
+    g.won = d[8] == 1
+    g.auto = d[9] == 1
+    for k in 0..count {
+        let b: u64 = HEAD + k * PER_TOWER
+        let cell: u64 = nat(d[b])
+        let kind: u64 = nat(d[b + 1])
+        let level: u64 = nat(d[b + 2])
+        let spec: u64 = nat(d[b + 3])
+        if kind >= TOWER_KINDS || level == 0 || level > MAX_LEVEL || spec > 2 { return .None }
+        if (spec != 0 && level != MAX_LEVEL) || nat(d[b + 4]) > 4 { return .None }
+        if check_site(g, cell) != OK { return .None }
+        place(mut g, kind, cell, level, spec, nat(d[b + 5]))
+        g.towers[k].prio = nat(d[b + 4])
+        g.towers[k].kills = nat(d[b + 6])
+        g.towers[k].dealt = nat(d[b + 7]).to_f64()
+    }
+    .Some(g)
+}

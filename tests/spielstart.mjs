@@ -1,0 +1,12 @@
+import { open } from './lib.mjs'; const g = await open(), { p } = g;
+await g.shot('menu'); await p.click('#b-start'); await p.waitForTimeout(300);
+await p.keyboard.press('1'); await g.move(7, 3); await p.waitForTimeout(200); await g.shot('ghost');
+await g.click(7, 3); await p.keyboard.press('1'); await g.click(7, 4); await p.keyboard.press('3'); await g.click(9, 3);
+console.log('geld', await g.txt('#cash'), 'info', await g.txt('#toast'));
+await p.keyboard.press('Space'); await p.keyboard.press('f'); await p.keyboard.press('f'); await p.waitForTimeout(4500); await g.click(7, 3); await p.waitForTimeout(300); await g.shot('wave1');
+console.log('welle', await g.txt('#wave'), 'leben', await g.txt('#lives'), 'geld', await g.txt('#cash'), 'inspect', (await g.txt('#inspect')).replace(/\n/g, ' | '));
+await p.keyboard.press('u'); await p.waitForTimeout(200); console.log('nach U:', await p.locator('#inspect p').innerText(), await g.txt('#toast'));
+await p.waitForFunction(() => document.querySelector('#waveLabel').textContent.includes('Welle 2 starten'), null, { timeout: 30000 }); console.log('welle 1 fertig, geld', await g.txt('#cash'));
+await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForTimeout(500); await g.shot('pause');
+await p.reload(); await p.waitForSelector('#b-continue:not([hidden])'); console.log(await g.txt('#b-continue')); await p.click('#b-continue'); await p.waitForTimeout(300); console.log('geladen: geld', await g.txt('#cash'), 'welle', await g.txt('#wave'));
+console.log('fehler', g.errs); await g.b.close();

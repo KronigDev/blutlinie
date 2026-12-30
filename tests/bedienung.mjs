@@ -1,0 +1,12 @@
+import { open } from './lib.mjs'; import { make } from './saves.mjs';
+const g = await open(), { p } = g, load = async d => { await p.evaluate(d => localStorage.setItem('blutlinie.save', JSON.stringify({ data: d })), d); await p.reload(); await p.click('#b-continue'); await p.waitForTimeout(150); };
+const toast = () => g.txt('#toast'), ok = (n, v) => console.log(v ? 'ok  ' : 'FEHLT', n);
+await load([1, 0, 1, 3, 9000, 20, 0, 0, 0, 0, 5, 9, 0]);
+await p.keyboard.press('4'); for (const k of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'Enter']) await p.keyboard.press(k); await p.waitForTimeout(100); ok('Tastatur baut', (await g.txt('#cash')) === '8.860');
+await p.keyboard.press('Enter'); ok('Enter wählt aus', await p.isVisible('#inspect')); await p.keyboard.press('u'); await p.keyboard.press('u'); await p.waitForTimeout(100); ok('zwei Spezialisierungen', (await p.locator('.up').count()) === 2); await g.shot('spec');
+await p.keyboard.press('e'); await p.waitForTimeout(100); ok('Überladung', (await g.txt('#inspect h2')) === 'Überladung'); await p.keyboard.press('x'); await p.waitForTimeout(100); ok('verkauft', !(await p.isVisible('#inspect')));
+await p.keyboard.press('1'); await p.keyboard.down('Shift'); await g.click(4, 3); await g.click(5, 3); await g.click(6, 3); await p.keyboard.up('Shift'); await p.waitForTimeout(100); ok('Umschalt baut weiter', (await p.locator('.buy[aria-pressed=true]').count()) === 1);
+await g.click(3, 2); await p.waitForTimeout(100); ok('Pfad gesperrt', (await toast()).includes('nicht bauen')); await g.click(5, 3, { button: 'right' }); ok('Rechtsklick bricht ab', (await p.locator('.buy[aria-pressed=true]').count()) === 0);
+await load([1, 2, 1, 3, 9000, 20, 0, 0, 0, 0, 5, 9, 0]); await p.keyboard.press('1'); await p.keyboard.down('Shift'); for (let y = 1; y < 13; y++) await g.click(10, y); await p.waitForTimeout(100); ok('Mauer verweigert', (await toast()).includes('letzten Weg')); await p.keyboard.up('Shift'); await g.shot('wall');
+await p.evaluate(() => localStorage.setItem('blutlinie.save', JSON.stringify({ data: [1, 2, 1, 3, 9000, 20, 0, 0, 0, 0, 5, 9, 1, 9999, 0, 1, 0, 0, 0, 0, 0] }))); await p.reload(); await p.click('#b-continue'); await p.waitForTimeout(200); ok('kaputter Spielstand wird verworfen', await p.isVisible('#menu') && !(await p.isVisible('#b-continue')));
+console.log('Fehler', g.errs); await g.b.close();

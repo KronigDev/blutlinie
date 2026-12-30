@@ -1,0 +1,210 @@
+/// Werte von Türmen, Gegnern und Wellen: hier wird das Spiel ausbalanciert.
+namespace td
+
+pub const BLASTER: u64 = 0
+pub const CANNON: u64 = 1
+pub const FROST: u64 = 2
+pub const TESLA: u64 = 3
+pub const LASER: u64 = 4
+pub const SNIPER: u64 = 5
+pub const TOWER_KINDS: u64 = 6
+pub const MAX_LEVEL: u64 = 3
+
+pub const RUNNER: u64 = 0
+pub const DASHER: u64 = 1
+pub const BRUTE: u64 = 2
+pub const SWARM: u64 = 3
+pub const DRONE: u64 = 4
+pub const HEALER: u64 = 5
+pub const WARDEN: u64 = 6
+pub const BOSS: u64 = 7
+pub const ENEMY_KINDS: u64 = 8
+
+/// Nach dieser Welle ist die Karte gewonnen; danach läuft der Endlosmodus.
+pub const FINAL_WAVE: u64 = 30
+
+@derive(Copy)
+pub struct TowerStats {
+    dmg: f64
+    rate: f64
+    range: f64
+    splash: f64 = 0.0
+    slow: f64 = 0.0
+    chain: u64 = 0
+    burn: f64 = 0.0
+    beams: u64 = 1
+    ramp: f64 = 1.0
+    crit: f64 = 0.0
+    crit_mult: f64 = 2.0
+    air_mult: f64 = 1.0
+    hits_air: bool = true
+}
+
+/// Werte eines Turms. `spec` ist 0 (keine), 1 oder 2 und ersetzt die Stufenwerte.
+pub fn tower_stats(kind: u64, level: u64, spec: u64) -> TowerStats {
+    let i: u64 = if level < 2 { 0 } else if level == 2 { 1 } else { 2 }
+    match kind {
+        0 => {
+            if spec == 1 { return TowerStats { dmg: 22.0, rate: 10.0, range: 3.3 } }
+            if spec == 2 { return TowerStats { dmg: 36.0, rate: 4.0, range: 4.2, splash: 1.2, air_mult: 2.0 } }
+            let dmg: [f64; 3] = [8.0, 13.0, 20.0]
+            let rate: [f64; 3] = [3.5, 4.0, 4.5]
+            let range: [f64; 3] = [2.8, 3.0, 3.2]
+            TowerStats { dmg: dmg[i], rate: rate[i], range: range[i] }
+        }
+        1 => {
+            if spec == 1 { return TowerStats { dmg: 240.0, rate: 0.6, range: 5.5, splash: 2.1, hits_air: false } }
+            if spec == 2 { return TowerStats { dmg: 125.0, rate: 0.95, range: 3.7, splash: 1.6, burn: 60.0, hits_air: false } }
+            let dmg: [f64; 3] = [34.0, 60.0, 100.0]
+            let rate: [f64; 3] = [0.8, 0.85, 0.9]
+            let range: [f64; 3] = [3.0, 3.2, 3.4]
+            let splash: [f64; 3] = [1.0, 1.15, 1.3]
+            TowerStats { dmg: dmg[i], rate: rate[i], range: range[i], splash: splash[i], hits_air: false }
+        }
+        2 => {
+            if spec == 1 { return TowerStats { dmg: 24.0, rate: 1.2, range: 3.0, slow: 0.6 } }
+            if spec == 2 { return TowerStats { dmg: 20.0, rate: 1.2, range: 3.0, slow: 0.45 } }
+            let dmg: [f64; 3] = [4.0, 8.0, 14.0]
+            let rate: [f64; 3] = [0.9, 1.0, 1.1]
+            let range: [f64; 3] = [2.2, 2.4, 2.6]
+            let slow: [f64; 3] = [0.3, 0.38, 0.45]
+            TowerStats { dmg: dmg[i], rate: rate[i], range: range[i], slow: slow[i] }
+        }
+        3 => {
+            if spec == 1 { return TowerStats { dmg: 85.0, rate: 1.5, range: 3.4, chain: 10 } }
+            if spec == 2 { return TowerStats { dmg: 130.0, rate: 1.3, range: 3.3, chain: 5 } }
+            let dmg: [f64; 3] = [26.0, 46.0, 78.0]
+            let rate: [f64; 3] = [1.1, 1.2, 1.3]
+            let range: [f64; 3] = [2.7, 2.9, 3.1]
+            let chain: [u64; 3] = [3, 4, 5]
+            TowerStats { dmg: dmg[i], rate: rate[i], range: range[i], chain: chain[i] }
+        }
+        4 => {
+            // `dmg` ist hier Schaden pro Sekunde, `ramp` der Faktor nach voller Aufladung.
+            if spec == 1 { return TowerStats { dmg: 80.0, rate: 0.0, range: 3.6, beams: 3, ramp: 2.5 } }
+            if spec == 2 { return TowerStats { dmg: 90.0, rate: 0.0, range: 3.8, ramp: 6.0 } }
+            let dmg: [f64; 3] = [26.0, 46.0, 78.0]
+            let range: [f64; 3] = [3.0, 3.2, 3.4]
+            TowerStats { dmg: dmg[i], rate: 0.0, range: range[i], ramp: 2.5 }
+        }
+        _ => {
+            if spec == 1 { return TowerStats { dmg: 270.0, rate: 0.55, range: 7.5, crit: 0.15 } }
+            if spec == 2 { return TowerStats { dmg: 310.0, rate: 0.6, range: 7.2, crit: 0.35, crit_mult: 2.5 } }
+            let dmg: [f64; 3] = [66.0, 115.0, 185.0]
+            let rate: [f64; 3] = [0.5, 0.55, 0.6]
+            let range: [f64; 3] = [5.5, 6.0, 6.5]
+            TowerStats { dmg: dmg[i], rate: rate[i], range: range[i], crit: 0.15 }
+        }
+    }
+}
+
+/// Preis: Stufe 1 ist der Bau, 2 und 3 der Ausbau, 4 die Spezialisierung.
+pub fn tower_cost(kind: u64, level: u64) -> u64 {
+    let base: [u64; 6] = [60, 110, 80, 140, 160, 190]
+    let b: u64 = base[if kind < TOWER_KINDS { kind } else { 0 }]
+    match level {
+        1 => b
+        2 => b * 9 / 10
+        3 => b * 3 / 2
+        _ => b * 4
+    }
+}
+
+@derive(Copy)
+pub struct EnemyStats {
+    hp: f64
+    speed: f64
+    bounty: u64
+    armor: f64 = 0.0
+    shield: f64 = 0.0
+    radius: f64
+}
+
+pub fn enemy_stats(kind: u64) -> EnemyStats {
+    match kind {
+        0 => EnemyStats { hp: 42.0, speed: 1.5, bounty: 5, radius: 0.26 }
+        1 => EnemyStats { hp: 28.0, speed: 2.8, bounty: 5, radius: 0.22 }
+        2 => EnemyStats { hp: 150.0, speed: 0.95, bounty: 12, armor: 6.0, radius: 0.36 }
+        3 => EnemyStats { hp: 14.0, speed: 2.1, bounty: 2, radius: 0.15 }
+        4 => EnemyStats { hp: 44.0, speed: 1.5, bounty: 8, radius: 0.27 }
+        5 => EnemyStats { hp: 110.0, speed: 1.3, bounty: 14, radius: 0.28 }
+        6 => EnemyStats { hp: 90.0, speed: 1.3, bounty: 13, armor: 2.0, shield: 90.0, radius: 0.32 }
+        _ => EnemyStats { hp: 560.0, speed: 0.7, bounty: 150, armor: 8.0, radius: 0.6 }
+    }
+}
+
+/// Lebenspunkte-Faktor einer Welle; der lange feste Pfad der ersten Karte bekommt zähere Gegner,
+/// und im Endlosmodus wächst er schneller.
+pub fn hp_scale(wave: u64, diff: u64, map: u64) -> f64 {
+    let n: f64 = wave.to_f64() - 1.0
+    let late: f64 = if wave > FINAL_WAVE { (wave - FINAL_WAVE).to_f64() } else { 0.0 }
+    let d: f64 = if diff == 0 { 0.75 } else if diff == 1 { 1.0 } else { 1.3 }
+    std.f64.pow(1.118, n) * std.f64.pow(1.05, late) * d * (if map == 0 { 1.18 } else if map == 1 { 0.82 } else { 0.8 })
+}
+
+pub fn start_lives(diff: u64) -> u64 { if diff == 0 { 30 } else if diff == 1 { 20 } else { 10 } }
+
+pub fn start_cash(map: u64, diff: u64) -> u64 {
+    let base: u64 = if diff == 0 { 300 } else if diff == 1 { 240 } else { 210 }
+    if map == 2 { base + 100 } else if map == 1 { base + 60 } else { base }
+}
+
+/// Kopfgeld wächst mit der Welle, sonst hält das Einkommen nicht mit den Lebenspunkten Schritt.
+pub fn bounty_at(kind: u64, wave: u64) -> u64 {
+    let late: u64 = std.num.min(wave, 40)
+    enemy_stats(kind).bounty * (100 + late * 3) / 100
+}
+
+/// Eine Gruppe gleicher Gegner: `count` Stück im Abstand `gap`, ab Sekunde `delay`.
+@derive(Copy)
+pub struct Group { kind: u64, count: u64, gap: f64, delay: f64 }
+
+priv fn group(kind: u64, count: u64, gap: f64, delay: f64) -> Group { Group { kind, count, gap, delay } }
+
+/// Zusammensetzung einer Welle. Ab Welle 11 wiederholt sich das Muster mit mehr Gegnern.
+pub fn wave_groups(wave: u64) -> Vec<Group> {
+    let step: u64 = (wave - 1) % 10 + 1
+    let round: u64 = (wave - 1) / 10
+    let out: Vec<Group> = []
+    match step {
+        1 => out.push(group(RUNNER, 8 + round * 10, 0.9, 0.0))
+        2 => out.push(group(RUNNER, 13 + round * 8, 0.7, 0.0))
+        3 => {
+            out.push(group(RUNNER, 8 + round * 4, 0.8, 0.0))
+            out.push(group(DASHER, 6 + round * 8, 0.5, 4.0))
+        }
+        4 => out.push(group(SWARM, 24 + round * 20, 0.28, 0.0))
+        5 => {
+            out.push(group(BRUTE, 4 + round * 4, 1.8, 0.0))
+            out.push(group(RUNNER, 8 + round * 6, 0.7, 2.0))
+        }
+        6 => out.push(group(DRONE, 8 + round * 7, 0.9, 0.0))
+        7 => {
+            out.push(group(DASHER, 16 + round * 10, 0.4, 0.0))
+            out.push(group(DRONE, 3 + round * 4, 1.2, 3.0))
+        }
+        8 => {
+            out.push(group(BRUTE, 6 + round * 5, 1.4, 0.0))
+            out.push(group(HEALER, 2 + round * 2, 3.0, 1.0))
+        }
+        9 => {
+            out.push(group(WARDEN, 6 + round * 5, 1.2, 0.0))
+            out.push(group(SWARM, 20 + round * 16, 0.25, 4.0))
+        }
+        _ => {
+            out.push(group(BOSS, 1 + round / 2, 8.0, 0.0))
+            out.push(group(WARDEN, 3 + round * 3, 1.5, 3.0))
+            out.push(group(HEALER, 1 + round, 4.0, 5.0))
+        }
+    }
+    // Spätere Runden mischen eine zweite Bedrohung dazu, damit eine Verteidigung nicht für alles reicht.
+    if round > 0 && step != 10 {
+        match wave % 4 {
+            0 => out.push(group(WARDEN, 2 + round * 2, 1.4, 5.0))
+            1 => out.push(group(DRONE, 4 + round * 3, 0.9, 5.0))
+            2 => out.push(group(BRUTE, 2 + round * 3, 1.5, 4.0))
+            _ => out.push(group(HEALER, 1 + round, 2.5, 3.0))
+        }
+    }
+    out
+}
