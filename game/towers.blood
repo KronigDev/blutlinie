@@ -1,0 +1,285 @@
+/// Türme: zielen, schießen, Projektile und Treffer.
+namespace td
+
+pub const FIRST: u64 = 0
+pub const LAST: u64 = 1
+pub const STRONGEST: u64 = 2
+pub const WEAKEST: u64 = 3
+pub const CLOSEST: u64 = 4
+
+priv fn distance(e: Enemy, x: f64, y: f64) -> f64 { std.f64.hypot(e.x - x, e.y - y) }
+
+/// Gegner, die noch vor dem Spielfeldrand stehen, sind kein Ziel.
+priv fn on_board(e: Enemy) -> bool { e.alive && e.x > -0.2 }
+
+/// Je größer, desto lieber das Ziel.
+priv fn appeal(g: Game, e: Enemy, prio: u64, x: f64, y: f64) -> f64 {
+    match prio {
+        0 => 0.0 - remaining(g, e)
+        1 => remaining(g, e)
+        2 => e.hp + e.shield
+        3 => 0.0 - (e.hp + e.shield)
+        _ => 0.0 - distance(e, x, y)
+    }
+}
+
+/// Bestes Ziel in Reichweite, außer den ids in `skip`.
+pub fn find_target(g: Game, t: Tower, s: TowerStats, skip: Vec<u64>) -> Option<u64> {
+    let x: f64 = center_x(t.cell)
+    let y: f64 = center_y(t.cell)
+    let best: Option<u64> = .None
+    let best_score: f64 = 0.0
+    for i in 0..g.enemies.len() {
+        let e: Enemy = g.enemies[i]
+        if !on_board(e) || (e.kind == DRONE && !s.hits_air) || skip.contains(e.id) { continue }
+        if distance(e, x, y) > s.range + enemy_stats(e.kind).radius * 0.5 { continue }
+        let score: f64 = appeal(g, e, t.prio, x, y)
+        if best.is_none() || score > best_score {
+            best = .Some(i)
+            best_score = score
+        }
+    }
+    best
+}
+
+priv fn index_of(g: Game, id: u64) -> Option<u64> {
+    if id == 0 { return .None }
+    for i in 0..g.enemies.len() {
+        if g.enemies[i].id == id && g.enemies[i].alive { return .Some(i) }
+    }
+    .None
+}
+
+priv fn aim(mut t: Tower, e: Enemy) {
+    t.ang = std.f64.atan2(e.y - center_y(t.cell), e.x - center_x(t.cell))
+}
+
+priv fn pulse(mut g: Game, t: Tower, s: TowerStats) {
+    let x: f64 = center_x(t.cell)
+    let y: f64 = center_y(t.cell)
+    for i in 0..g.enemies.len() {
+        if !on_board(g.enemies[i]) || distance(g.enemies[i], x, y) > s.range { continue }
+        hurt(mut g, i, s.dmg, .Energy, 1.0, t.id)
+        let e: Enemy = g.enemies[i]
+        if !e.alive { continue }
+        let boss: bool = e.kind == BOSS
+        let slow: f64 = if boss { s.slow * 0.5 } else { s.slow }
+        if slow >= e.slow { e.slow = slow }
+        e.slow_t = 1.6
+        if t.spec == 1 && !boss && random(mut g) < 0.2 { e.stun_t = std.f64.max(e.stun_t, 0.8) }
+        if t.spec == 2 { e.brittle_t = 2.0 }
+        g.enemies[i] = e
+    }
+    emit(mut g, EV_PULSE, x, y, s.range, t.spec.to_f64(), 0.0)
+}
+
+priv fn chain(mut g: Game, t: Tower, s: TowerStats, first: u64) {
+    let hit: Vec<u64> = []
+    let x: f64 = center_x(t.cell)
+    let y: f64 = center_y(t.cell)
+    let at: Option<u64> = .Some(first)
+    let dmg: f64 = s.dmg
+    while at is .Some(i) {
+        let e: Enemy = g.enemies[i]
+        hit.push(e.id)
+        emit(mut g, EV_ARC, x, y, e.x, e.y, t.spec.to_f64())
+        if t.spec == 2 && e.kind != BOSS { g.enemies[i].stun_t = std.f64.max(e.stun_t, 0.35) }
+        hurt(mut g, i, dmg, .Energy, if t.spec == 2 { 2.0 } else { 1.0 }, t.id)
+        x = e.x
+        y = e.y
+        dmg *= 0.85
+        at = .None
+        if hit.len() < s.chain {
+            let near: f64 = 1.9
+            for j in 0..g.enemies.len() {
+                let o: Enemy = g.enemies[j]
+                if on_board(o) && !hit.contains(o.id) && distance(o, x, y) < near {
+                    near = distance(o, x, y)
+                    at = .Some(j)
+                }
+            }
+        }
+    }
+}
+
+priv fn snipe(mut g: Game, t: Tower, s: TowerStats, i: u64) {
+    let x: f64 = center_x(t.cell)
+    let y: f64 = center_y(t.cell)
+    let e: Enemy = g.enemies[i]
+    let crit: bool = random(mut g) < s.crit
+    let dmg: f64 = if crit { s.dmg * s.crit_mult } else { s.dmg }
+    let ex: f64 = e.x
+    let ey: f64 = e.y
+    if t.spec == 1 {
+        // Railgun: alles auf der Linie bis zur vollen Reichweite.
+        let gap: f64 = std.f64.max(distance(e, x, y), 0.01)
+        let dx: f64 = (e.x - x) / gap
+        let dy: f64 = (e.y - y) / gap
+        ex = x + dx * s.range
+        ey = y + dy * s.range
+        for j in 0..g.enemies.len() {
+            let o: Enemy = g.enemies[j]
+            if !on_board(o) { continue }
+            let along: f64 = (o.x - x) * dx + (o.y - y) * dy
+            let off: f64 = std.f64.abs((o.x - x) * dy - (o.y - y) * dx)
+            if along > 0.0 && along <= s.range && off < 0.3 + enemy_stats(o.kind).radius {
+                hurt(mut g, j, dmg, .Kinetic, 1.0, t.id)
+            }
+        }
+    } else {
+        if t.spec == 2 && e.kind == BOSS { dmg *= 1.5 }
+        hurt(mut g, i, dmg, .Kinetic, 1.0, t.id)
+        let after: Enemy = g.enemies[i]
+        if t.spec == 2 && after.alive && after.kind != BOSS && after.hp < after.max_hp * 0.15 {
+            hurt(mut g, i, after.hp + after.shield + 1.0, .Pure, 1.0, t.id)
+        }
+    }
+    emit(mut g, EV_RAIL, x, y, ex, ey, t.spec.to_f64() + (if crit { 10.0 } else { 0.0 }))
+}
+
+priv fn shoot(mut g: Game, t: Tower, s: TowerStats, i: u64) {
+    let e: Enemy = g.enemies[i]
+    let x: f64 = center_x(t.cell)
+    let y: f64 = center_y(t.cell)
+    let shell: bool = t.kind == CANNON
+    let speed: f64 = if shell { 7.0 } else { 13.0 }
+    let tx: f64 = e.x
+    let ty: f64 = e.y
+    if shell && e.stun_t <= 0.0 {
+        // Granaten verfolgen nicht, also dorthin zielen, wo der Gegner gleich ist.
+        let eta: f64 = std.f64.min(distance(e, x, y) / speed, 0.7)
+        let pace: f64 = e.speed * (1.0 - e.slow) * eta
+        tx += std.f64.cos(e.ang) * pace
+        ty += std.f64.sin(e.ang) * pace
+    }
+    g.shots.push(Shot {
+        kind: t.kind
+        x: x + std.f64.cos(t.ang) * 0.4
+        y: y + std.f64.sin(t.ang) * 0.4
+        tx, ty, speed
+        target: if shell { 0 } else { e.id }
+        tower: t.id
+        dmg: s.dmg
+        splash: s.splash
+        burn: s.burn
+        air_mult: s.air_mult
+        spec: t.spec
+    })
+    emit(mut g, EV_FIRE, x, y, t.kind.to_f64(), t.ang, t.spec.to_f64())
+}
+
+priv fn burn_beams(mut g: Game, mut t: Tower, s: TowerStats, dt: f64) {
+    let used: Vec<u64> = []
+    let x: f64 = center_x(t.cell)
+    let y: f64 = center_y(t.cell)
+    // Der Hauptstrahl bleibt auf seinem Ziel, solange es in Reichweite ist: nur so lädt er sich auf.
+    let main: Option<u64> = index_of(g, t.lock)
+    if main is .Some(i) {
+        if distance(g.enemies[i], x, y) > s.range + 0.3 { main = .None }
+    }
+    if main.is_none() {
+        main = find_target(g, t, s, used)
+        t.heat = 0.0
+        t.lock = 0
+    }
+    let full: f64 = if t.spec == 2 { 5.0 } else { 3.0 }
+    t.heat = std.f64.min(1.0, t.heat + dt / full)
+    let at: Option<u64> = main
+    while at is .Some(i) {
+        let e: Enemy = g.enemies[i]
+        if used.is_empty() {
+            t.lock = e.id
+            aim(mut t, e)
+        }
+        used.push(e.id)
+        g.beams.push(Beam { x1: x, y1: y, x2: e.x, y2: e.y, heat: t.heat, spec: t.spec })
+        // Dauerschaden: Panzerung wirkt prozentual statt pro Treffer.
+        let resist: f64 = 30.0 / (30.0 + e.armor)
+        hurt(mut g, i, s.dmg * (1.0 + (s.ramp - 1.0) * t.heat) * resist * dt, .Pure, 1.0, t.id)
+        at = if used.len() < s.beams { find_target(g, t, s, used) } else { .None }
+    }
+}
+
+pub fn step_towers(mut g: Game, dt: f64) {
+    g.beams.clear()
+    for k in 0..g.towers.len() {
+        let t: Tower = g.towers[k]
+        if t.stun_t > 0.0 {
+            g.towers[k].stun_t = t.stun_t - dt
+            continue
+        }
+        let s: TowerStats = tower_stats(t.kind, t.level, t.spec)
+        if t.kind == LASER {
+            burn_beams(mut g, mut t, s, dt)
+            g.towers[k].ang = t.ang
+            g.towers[k].heat = t.heat
+            g.towers[k].lock = t.lock
+            continue
+        }
+        t.cd -= dt
+        if t.cd <= 0.0 {
+            t.cd = 0.0
+            if find_target(g, t, s, []) is .Some(i) {
+                if t.kind != FROST { aim(mut t, g.enemies[i]) }
+                t.cd = 1.0 / s.rate
+                match t.kind {
+                    2 => pulse(mut g, t, s)
+                    3 => chain(mut g, t, s, i)
+                    5 => snipe(mut g, t, s, i)
+                    _ => shoot(mut g, t, s, i)
+                }
+            }
+        }
+        // Nur Zielwerte zurückschreiben: Schaden und Abschüsse hat `hurt` schon gebucht.
+        g.towers[k].cd = t.cd
+        g.towers[k].ang = t.ang
+    }
+}
+
+priv fn impact(mut g: Game, s: Shot) {
+    if s.splash <= 0.0 {
+        if index_of(g, s.target) is .Some(i) { hurt(mut g, i, s.dmg, .Kinetic, 1.0, s.tower) }
+        emit(mut g, EV_HIT, s.x, s.y, s.kind.to_f64(), 0.0, 0.0)
+        return
+    }
+    for i in 0..g.enemies.len() {
+        let e: Enemy = g.enemies[i]
+        if !on_board(e) || (e.kind == DRONE && s.kind == CANNON) { continue }
+        let gap: f64 = distance(e, s.x, s.y) - enemy_stats(e.kind).radius * 0.5
+        if gap > s.splash { continue }
+        // Am Rand der Explosion kommt noch die Hälfte an.
+        let share: f64 = 1.0 - 0.5 * std.f64.clamp(gap / s.splash, 0.0, 1.0)
+        let mult: f64 = if e.kind == DRONE { s.air_mult } else { 1.0 }
+        hurt(mut g, i, s.dmg * share * mult, .Kinetic, 1.0, s.tower)
+        if s.burn > 0.0 && g.enemies[i].alive {
+            g.enemies[i].burn = s.burn
+            g.enemies[i].burn_t = 3.0
+        }
+    }
+    emit(mut g, EV_BOOM, s.x, s.y, s.splash, s.kind.to_f64(), s.spec.to_f64())
+}
+
+pub fn step_shots(mut g: Game, dt: f64) {
+    for k in 0..g.shots.len() {
+        let s: Shot = g.shots[k]
+        if index_of(g, s.target) is .Some(i) {
+            s.tx = g.enemies[i].x
+            s.ty = g.enemies[i].y
+        }
+        let dx: f64 = s.tx - s.x
+        let dy: f64 = s.ty - s.y
+        let gap: f64 = std.f64.hypot(dx, dy)
+        let step: f64 = s.speed * dt
+        if gap <= step + 0.05 {
+            s.x = s.tx
+            s.y = s.ty
+            s.alive = false
+            impact(mut g, s)
+        } else {
+            s.x += dx / gap * step
+            s.y += dy / gap * step
+        }
+        g.shots[k] = s
+    }
+    g.shots.retain { s => s.alive }
+}

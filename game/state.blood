@@ -1,0 +1,198 @@
+/// Spielzustand und Ereignisse.
+namespace td
+
+@derive(Copy)
+pub struct Enemy {
+    id: u64
+    kind: u64
+    x: f64
+    y: f64
+    /// Zelle, zu der der Gegner gerade läuft (Flieger: der Ausgang).
+    cell: u64
+    /// Persönlicher Versatz, damit Gruppen nicht als Perlenkette laufen.
+    ox: f64
+    oy: f64
+    ang: f64 = 0.0
+    hp: f64
+    max_hp: f64
+    shield: f64
+    max_shield: f64
+    armor: f64
+    speed: f64
+    slow: f64 = 0.0
+    slow_t: f64 = 0.0
+    stun_t: f64 = 0.0
+    burn: f64 = 0.0
+    burn_t: f64 = 0.0
+    brittle_t: f64 = 0.0
+    calm_t: f64 = 0.0
+    ability_t: f64 = 0.0
+    /// Boss: wie viele Verstärkungsrufe schon kamen.
+    phase: u64 = 0
+    bounty: u64
+    alive: bool = true
+}
+
+@derive(Copy)
+pub struct Tower {
+    id: u64
+    cell: u64
+    kind: u64
+    level: u64
+    spec: u64
+    prio: u64 = 0
+    spent: u64
+    cd: f64 = 0.0
+    ang: f64 = -1.5708
+    stun_t: f64 = 0.0
+    /// Laser: Ziel des Hauptstrahls und Aufladung 0..1.
+    lock: u64 = 0
+    heat: f64 = 0.0
+    kills: u64 = 0
+    dealt: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct Shot {
+    kind: u64
+    x: f64
+    y: f64
+    tx: f64
+    ty: f64
+    speed: f64
+    /// Verfolgtes Ziel; 0 fliegt nur zum Punkt (Kanone).
+    target: u64
+    tower: u64
+    dmg: f64
+    splash: f64
+    burn: f64
+    air_mult: f64
+    spec: u64
+    alive: bool = true
+}
+
+@derive(Copy)
+pub struct Beam { x1: f64, y1: f64, x2: f64, y2: f64, heat: f64, spec: u64 }
+
+@derive(Copy)
+pub struct Pending { at: f64, kind: u64, spawn: u64, wave: u64 }
+
+pub struct Game {
+    map: u64
+    diff: u64
+    rng: u64
+    time: f64
+    cash: u64
+    lives: u64
+    wave: u64
+    /// Eine Welle läuft (es kommen noch Gegner oder es leben welche).
+    active: bool
+    auto: bool
+    rest_t: f64
+    won: bool
+    over: bool
+    score: u64
+    kills: u64
+    next_id: u64
+    /// Wellen, die seit dem letzten "alles geräumt" gestartet wurden.
+    open_waves: u64
+    exit: u64
+    spawns: Vec<u64>
+    open: Vec<bool>
+    occupied: Vec<bool>
+    dist: Vec<u64>
+    enemies: Vec<Enemy>
+    towers: Vec<Tower>
+    shots: Vec<Shot>
+    beams: Vec<Beam>
+    pending: Vec<Pending>
+    events: Vec<f32>
+}
+
+/// Ereignisse für Ton und Effekte: je 6 Werte `[art, x, y, a, b, c]`.
+pub const EV_FIRE: u64 = 1
+pub const EV_HIT: u64 = 2
+pub const EV_BOOM: u64 = 3
+pub const EV_DEATH: u64 = 4
+pub const EV_ARC: u64 = 5
+pub const EV_PULSE: u64 = 6
+pub const EV_RAIL: u64 = 7
+pub const EV_LEAK: u64 = 8
+pub const EV_EMP: u64 = 9
+pub const EV_WAVE: u64 = 10
+pub const EV_CLEAR: u64 = 11
+pub const EV_BUILD: u64 = 12
+pub const EV_UPGRADE: u64 = 13
+pub const EV_SELL: u64 = 14
+pub const EV_OVER: u64 = 15
+pub const EV_WIN: u64 = 16
+pub const EV_HEAL: u64 = 17
+pub const EV_STRIDE: u64 = 6
+priv const EV_LIMIT: u64 = 3000
+
+pub fn emit(mut g: Game, kind: u64, x: f64, y: f64, a: f64, b: f64, c: f64) {
+    if g.events.len() >= EV_LIMIT { return }
+    g.events.push(kind.to_f32())
+    g.events.push(x.to_f32())
+    g.events.push(y.to_f32())
+    g.events.push(a.to_f32())
+    g.events.push(b.to_f32())
+    g.events.push(c.to_f32())
+}
+
+/// Zufallszahl in 0..1 (xorshift64*), damit gleiche Eingaben gleiche Spiele ergeben.
+@overflow(wrap)
+pub fn random(mut g: Game) -> f64 {
+    let s: u64 = g.rng
+    s = s ^ (s >> 12)
+    s = s ^ (s << 25)
+    s = s ^ (s >> 27)
+    g.rng = s
+    let r: u64 = s * 0x2545F4914F6CDD1D
+    (r >> 11).to_f64() / 9007199254740992.0
+}
+
+pub fn new_game(map_in: u64, diff_in: u64, seed: u64) -> Game {
+    let map: u64 = if map_in < MAPS { map_in } else { 0 }
+    let diff: u64 = if diff_in < 3 { diff_in } else { 1 }
+    let open: Vec<bool> = []
+    let spawns: Vec<u64> = []
+    let exit: u64 = 0
+    for cell in 0..CELLS {
+        let t: u8 = tile(map, cell)
+        open.push(tile_walkable(t))
+        if t == 'S' { spawns.push(cell) }
+        if t == 'E' { exit = cell }
+    }
+    let dist: Vec<u64> = flow_field(open, exit)
+    Game {
+        map, diff, exit, spawns, open, dist
+        rng: seed ^ 0x9E3779B97F4A7C15
+        time: 0.0
+        cash: start_cash(map, diff)
+        lives: start_lives(diff)
+        wave: 0
+        active: false
+        auto: false
+        rest_t: 0.0
+        won: false
+        over: false
+        score: 0
+        kills: 0
+        next_id: 1
+        open_waves: 0
+        occupied: Vec.filled(CELLS, false)
+        enemies: []
+        towers: []
+        shots: []
+        beams: []
+        pending: []
+        events: []
+    }
+}
+
+pub fn take_id(mut g: Game) -> u64 {
+    let id: u64 = g.next_id
+    g.next_id += 1
+    id
+}
