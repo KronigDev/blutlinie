@@ -7,6 +7,10 @@ Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- MIT-Lizenz für den Code.
+
 ## [1.0.0] - 2026-12-30
 
 Erste Version.

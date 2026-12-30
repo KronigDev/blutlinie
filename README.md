@@ -8,7 +8,8 @@
 <p align="center">
   <a href="https://github.com/KronigDev/blutlinie/raw/main/dist/blutlinie.html">Spiel herunterladen</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="docs/2026-12-30-tower-defense-design.md">Design</a>
+  <a href="docs/2026-12-30-tower-defense-design.md">Design</a> ·
+  <a href="LICENSE">MIT-Lizenz</a>
 </p>
 
 ![Freifeld: Türme bilden das Labyrinth, die Gegner suchen den Weg hindurch](docs/bilder/freifeld.png)
@@ -97,7 +98,9 @@ Gebaut wurde bisher nur unter Windows.
 - Getestet in Chrome und Firefox unter Windows. Safari und echte Handys sind ungetestet.
 - Die Oberfläche gibt es nur auf Deutsch.
 
-## Schrift
+## Lizenz
 
-[Chakra Petch](https://github.com/cadsondemak/Chakra-Petch) unter der SIL Open Font License, siehe
+Der Code steht unter der [MIT-Lizenz](LICENSE).
+
+Die Schrift [Chakra Petch](https://github.com/cadsondemak/Chakra-Petch) steht unter der SIL Open Font License, siehe
 [`web/fonts/LICENSE.txt`](web/fonts/LICENSE.txt).
