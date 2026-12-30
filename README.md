@@ -77,7 +77,7 @@ Das WASM-Modul braucht keine Importe vom Browser, deshalb läuft dieselbe Datei 
 
 Nötig sind Node, eine Bash (unter Windows Git Bash), [Blood 0.0.26](https://github.com/anomalyco/blood/releases) und
 LLVM 23.1.7 mit `clang` und `wasm-ld`. Entpacke beides als `blood/` und `llvm/` in den Ordner `.toolchain` **neben** dem
-Repo oder setze `BLOOD_TOOLCHAIN` auf einen anderen Ordner außerhalb des Repos. Blood lehnt einen Cache im Repo ab.
+Repo oder setze `BLUTLINIE_TOOLCHAIN` auf einen anderen Ordner außerhalb des Repos. Blood lehnt einen Cache im Repo ab.
 
 ```sh
 bash tools/build.sh                             # game/ -> web/td.wasm
