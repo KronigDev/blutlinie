@@ -1,0 +1,12 @@
+{
+  "name": "blutlinie-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node spielstart.mjs && node bedienung.mjs && node handy.mjs && node groessen.mjs && node ton.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.1",
+    "puppeteer-core": "^26.3.0"
+  }
+}
